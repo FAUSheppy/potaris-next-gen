@@ -14,7 +14,7 @@ description: Connect LDAP to Keycloak from scratch
   Advanced Difficulty
 </div> 
 
-LDAP is an open source database, mostly user for tree-like user management. It has rich integrations into many applications and libraries and is supported as a user federation backend for Keycloak. This is an advanced topic, you require a basic understanding of LDAP, Ansible, Python, Linux and Keycloak, as well as a working Keycloak setup. Please read **[SSO with Keycloak, oauth2proxy and Ansible](https://yannikschmidt.com/posts/keycloak_ansible/)** first if this does not apply to you.
+Skipping over some details: OpenLDAP is an open source database implementing the (**l**ightweight, lol) **d**irectory **a**ccess **p**rotocol (LDAP), mostly used for tree-like user management. It has rich integrations into many applications and libraries and is supported as a user federation backend for Keycloak. This is an advanced topic, you require a basic understanding of LDAP, Ansible, Python, Linux and Keycloak, as well as a working Keycloak setup. Please read **[SSO with Keycloak, oauth2proxy and Ansible](https://yannikschmidt.com/posts/keycloak_ansible/)** first if this does not apply to you.
 
 ## Setting up Variables
 
@@ -51,20 +51,20 @@ Now you have to set ``ldap_connection_url``, be careful not to use *localhost*, 
 
     ldap_connection_url: ldap://XXX.XXX.XXX.XXX
 
-We need to define a user and password, which Keycloak will use to access the LDAP server. We will use `cn=Manager` on the default suffix, though in production setups you should a user with the minimally necessary permissions:
+We need to define a user and password, which Keycloak will use to access the LDAP server. We will use `cn=Manager` on the default suffix, though in production setups you should use a user with the minimally necessary permissions:
 
     ldap_password: something_secure
-    ldap_bind_dn: "cn=Manager,dc=example,dc=com"
+    ldap_bind_dn: "{{ ldap_bind_dn }}"
 
 Finally we define our root component and organization. By convention, the root-component is usually the first non-TLD part of the FQDN:
 
     ldap_dc: example
     ldap_org: example com
 
-Assuming your aren't doing this during your Ansible run, save a hashed version of the `ldap_password` for later use in the config:
+Assuming you aren't doing this during your Ansible run, save a hashed version of the `ldap_password` for later use in the config:
 
     export ldap_password=your_password
-    echo -n $ldap_password | openssl dgst -sha1 -binary | openssl enc -base64 | awk '{print "{SHA}"$0}'
+    slappasswd -h '{SSHA}' -s "$ldap_password"
     
     # save the resulting string in your ansible config
     ldap_password_hashed: ....
@@ -229,7 +229,7 @@ Flush handlers will cause all *handlers* to be run (if *"notify"* was triggered 
         timeout: 30
         delay: 5
 
-Now we can create our LDAP root organization and admin-user *("Manager")*. Note that we are using *localhost* here, since the `ldap_entry`-module runs on the remote machine directly, unlike Keycloak, which runs in it's own container:
+Now we can create our LDAP root organization and admin-user *("Manager")*. Note that we are using *localhost* here, since the `ldap_entry`-module runs on the remote machine directly, unlike Keycloak, which runs in its own container:
 
     - name: Create LDAP root (1)
       ldap_entry:
@@ -237,8 +237,10 @@ Now we can create our LDAP root organization and admin-user *("Manager")*. Note 
         objectClass:
           - dcObject
           - organization
-        attributes: |
-            { "o" : "{{ ldap_org }}", "dc" : "{{ ldap_dc }}" }
+        attributes:
+            "o" : "{{ ldap_org }}"
+            "dc" : "{{ ldap_dc }}"
+
         state: present
         server_uri: "ldap://localhost"
         bind_dn: "{{ ldap_bind_dn }}"
@@ -391,7 +393,7 @@ Now that we have a LDAP service running on our server, we need to create the act
           vendor: other
           usernameLDAPAttribute: uid
           rdnLDAPAttribute: uid
-          uuidLDAPAttribute: uid
+          uuidLDAPAttribute: uid # or entryUUID if you want to allow/track user name changes
           userObjectClasses: person, inetOrgPerson, organizationalPerson, verification
           connectionUrl: "{{ ldap_connection_url }}"
           usersDn: "{{ ldap_user_dn }}"
@@ -408,13 +410,13 @@ Now that we have a LDAP service running on our server, we need to create the act
           debug: false
           useKerberosForPasswordAuthentication: false
         mappers:
-          # will do this in next stop
+          # will do this in the next stop
           
 Most of these values should be self explanatory, though if you have any problems understanding them, head to the Keycloak web-interface of your deployment. All of the given values have respective configuration fields with short explanations.
       
 ## LDAP Federation Mappers
 
-The above entry is still not enough however. We need to tell the Keycloak instance how to map values from it's internal user model to the LDAP attributes. If you create a user federation, some of the mappers (like `username` and `email`) will already be created by default, however it is good practice to include them in a IaC-setup as well:
+The above entry is still not enough however. We need to tell the Keycloak instance how to map values from its internal user model to the LDAP attributes. If you create a user federation, some of the mappers (like `username` and `email`) will already be created by default, however it is good practice to include them in a IaC-setup as well:
 
       # this goes indented into the "mapper" keyword
       - name: "username"
